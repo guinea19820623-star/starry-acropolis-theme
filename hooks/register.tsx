@@ -103,12 +103,20 @@ export const register: Register = (on, options) => {
   let isDay: boolean | undefined
   const sky: Sky = { lat, lon, snowing: weather === 'snow', active: false }
 
+  // Every theme set, heard or made, takes the next number, and only the newest one
+  // that was not refused decides whether this theme stands: when two mods start at
+  // once, the answer to an older set can come back after a newer one was heard.
+  let sets = 0
+  let decided = 0
+
   // One theme stands at a time, the latest set, whichever plugin set it:
   // follow every set and clear, and keep to this sky only while it stands.
   on('theme.set', async ($, e, next) => {
+    const turn = ++sets
     const result = await next(e)
 
-    if (!('deny' in result)) {
+    if (!('deny' in result) && turn > decided) {
+      decided = turn
       sky.active = isMine(e)
     }
 
@@ -116,9 +124,11 @@ export const register: Register = (on, options) => {
   })
 
   on('theme.clear', async ($, e, next) => {
+    const turn = ++sets
     const result = await next(e)
 
-    if (!('deny' in result)) {
+    if (!('deny' in result) && turn > decided) {
+      decided = turn
       sky.active = false
     }
 
@@ -132,13 +142,18 @@ export const register: Register = (on, options) => {
       $.ui.toast(unpainted)
     }
     isDay = isDaytime(await $.clock.now(), lat, lon)
+    const turn = ++sets
     const set = await $.theme.set(lookFor(isDay))
 
     if (!set.isDrawn) {
       $.ui.status(set.reason)
     }
-    // the plugin's own set may not pass through its own theme.set hook
-    sky.active = set.isDrawn || set.requestId !== undefined
+    // The mod's own set may not pass through its own theme.set hook; if it did, or a newer set
+    // was heard meanwhile, that one has decided already.
+    if (turn > decided) {
+      decided = turn
+      sky.active = set.isDrawn || set.requestId !== undefined
+    }
     if (weather === 'auto') {
       void checkWeather($, sky)
     }
